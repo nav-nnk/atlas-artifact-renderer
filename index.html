@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy"
+    content="default-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdnjs.cloudflare.com https://fonts.googleapis.com https://fonts.gstatic.com; connect-src 'none'; object-src 'none';">
+  <title>Atlas Artifact</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      background: #FDFCFA;
+      color: #2C2722;
+      line-height: 1.6;
+      min-height: 100vh;
+    }
+    #root { padding: 16px; min-height: 100vh; }
+    #error {
+      display: none;
+      padding: 16px;
+      background: #FEF2F2;
+      border: 1px solid #FECACA;
+      border-radius: 8px;
+      color: #991B1B;
+      font-family: monospace;
+      font-size: 13px;
+      margin: 16px;
+      white-space: pre-wrap;
+    }
+    .loading {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      height: 100vh;
+      color: #9B948C;
+      font-size: 14px;
+      gap: 10px;
+    }
+    .dot {
+      width: 6px; height: 6px; border-radius: 50%;
+      background: #C9A96E;
+      animation: pulse 1.2s ease-in-out infinite;
+    }
+    .dot:nth-child(2) { animation-delay: 0.2s; }
+    .dot:nth-child(3) { animation-delay: 0.4s; }
+    @keyframes pulse {
+      0%, 80%, 100% { transform: scale(0.6); opacity: 0.4; }
+      40% { transform: scale(1); opacity: 1; }
+    }
+  </style>
+</head>
+<body>
+  <div id="root">
+    <div class="loading">
+      <div class="dot"></div>
+      <div class="dot"></div>
+      <div class="dot"></div>
+    </div>
+  </div>
+  <div id="error"></div>
+
+  <!-- React + ReactDOM -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.3.1/umd/react.development.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.3.1/umd/react-dom.development.min.js"></script>
+  <!-- Babel for JSX compilation -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.24.7/babel.min.js"></script>
+  <!-- Tailwind CSS -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css">
+  <!-- Marked for markdown -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.0/marked.min.js"></script>
+
+  <script>
+    const root  = document.getElementById('root');
+    const error = document.getElementById('error');
+
+    function showError(msg) {
+      root.innerHTML = '';
+      error.style.display = 'block';
+      error.textContent = '⚠ Render error:\n\n' + msg;
+    }
+
+    function renderHTML(code) {
+      // Full HTML document
+      if (code.includes('<!DOCTYPE') || code.includes('<html')) {
+        // Can't inject a full document directly — extract body content
+        const bodyMatch = code.match(/<body[^>]*>([\s\S]*?)<\/body>/i);
+        const headMatch = code.match(/<head[^>]*>([\s\S]*?)<\/head>/i);
+        if (bodyMatch) {
+          root.innerHTML = bodyMatch[1];
+          if (headMatch) {
+            // Inject style tags from head
+            const styles = [...headMatch[1].matchAll(/<style[^>]*>([\s\S]*?)<\/style>/gi)];
+            styles.forEach(m => {
+              const s = document.createElement('style');
+              s.textContent = m[1];
+              document.head.appendChild(s);
+            });
+          }
+          // Re-run any inline scripts
+          root.querySelectorAll('script').forEach(old => {
+            const s = document.createElement('script');
+            s.textContent = old.textContent;
+            old.replaceWith(s);
+          });
+        } else {
+          root.innerHTML = code;
+        }
+        return;
+      }
+      // HTML fragment
+      root.innerHTML = code;
+      root.querySelectorAll('script').forEach(old => {
+        const s = document.createElement('script');
+        s.textContent = old.textContent;
+        old.replaceWith(s);
+      });
+    }
+
+    function renderReact(code) {
+      try {
+        // Normalise export default
+        const normalised = code
+          .replace(/export\s+default\s+function\s+(\w+)/g, 'function $1')
+          .replace(/export\s+default\s+/g, 'var __DefaultExport = ');
+
+        const compiled = Babel.transform(normalised, {
+          presets: ['react'],
+          plugins: [],
+        }).code;
+
+        // Execute in a controlled scope
+        const fn = new Function(
+          'React', 'ReactDOM', 'useState', 'useEffect', 'useRef',
+          'useCallback', 'useMemo', 'useContext',
+          compiled + '\n;__DefaultExport || ' +
+          (normalised.match(/function\s+([A-Z]\w+)/)?.[1] || 'null')
+        );
+
+        const Component = fn(
+          React, ReactDOM,
+          React.useState, React.useEffect, React.useRef,
+          React.useCallback, React.useMemo, React.useContext
+        );
+
+        if (!Component) {
+          showError('No default export found. Make sure your component is exported as default.');
+          return;
+        }
+
+        root.innerHTML = '';
+        ReactDOM.createRoot(root).render(React.createElement(Component));
+      } catch (e) {
+        showError(e.message);
+      }
+    }
+
+    function renderSVG(code) {
+      root.style.cssText = 'display:flex;align-items:center;justify-content:center;min-height:100vh;padding:0';
+      root.innerHTML = code;
+    }
+
+    function renderMarkdown(code) {
+      root.innerHTML = '<div style="max-width:720px;margin:0 auto;padding:24px 16px">' +
+        marked.parse(code) + '</div>';
+      // Apply basic styles
+      const style = document.createElement('style');
+      style.textContent = `
+        h1,h2,h3,h4 { color: #0D1B2A; margin: 1.2em 0 0.4em; font-weight: 600; }
+        h1 { font-size: 1.8em; } h2 { font-size: 1.4em; } h3 { font-size: 1.2em; }
+        p { margin: 0.8em 0; color: #2C2722; }
+        code { background: #F0EDE6; padding: 2px 6px; border-radius: 4px; font-size: 0.88em; }
+        pre { background: #0D1B2A; color: #F8F5EF; padding: 16px; border-radius: 8px; overflow-x: auto; }
+        pre code { background: none; padding: 0; }
+        blockquote { border-left: 3px solid #C9A96E; margin: 0; padding: 8px 16px; color: #6B635A; background: #FAF7F3; }
+        ul,ol { padding-left: 1.5em; margin: 0.6em 0; }
+        li { margin: 0.3em 0; }
+        table { border-collapse: collapse; width: 100%; margin: 1em 0; }
+        th,td { border: 1px solid #E8E2D6; padding: 8px 12px; text-align: left; }
+        th { background: #0D1B2A; color: #F8F5EF; font-weight: 500; }
+        tr:nth-child(even) td { background: #F8F5EF; }
+        a { color: #C9A96E; }
+        img { max-width: 100%; border-radius: 8px; }
+        hr { border: none; border-top: 1px solid #E8E2D6; margin: 1.5em 0; }
+      `;
+      document.head.appendChild(style);
+    }
+
+    // ── Message listener — receives artifact from parent ──────────────────────
+    window.addEventListener('message', (event) => {
+      // Only accept messages from known origins in production
+      // In development allow any origin
+      const allowed = [
+        'https://askatlas.in',
+        'https://www.askatlas.in',
+        'https://atlas-omni-frontend15may1.vercel.app',
+        'https://atlas-omni-frontend4.vercel.app',
+        'http://localhost:5173',
+        'http://localhost:3000',
+      ];
+
+      const originOk = allowed.includes(event.origin) ||
+        event.origin.endsWith('.vercel.app') ||
+        event.origin.endsWith('.askatlas.in');
+
+      if (!originOk) {
+        return; // Ignore messages from unknown origins
+      }
+
+      const { type, code, language } = event.data || {};
+      if (type !== 'render') return;
+
+      error.style.display = 'none';
+
+      const lang = (language || '').toLowerCase();
+
+      try {
+        if (lang === 'html' || lang === '') {
+          renderHTML(code);
+        } else if (lang === 'jsx' || lang === 'tsx' || lang === 'react') {
+          renderReact(code);
+        } else if (lang === 'svg') {
+          renderSVG(code);
+        } else if (lang === 'markdown' || lang === 'md') {
+          renderMarkdown(code);
+        } else {
+          // Unknown type — try HTML
+          renderHTML(code);
+        }
+      } catch (e) {
+        showError(e.message || String(e));
+      }
+    });
+
+    // Signal ready to parent
+    window.parent.postMessage({ type: 'ready' }, '*');
+  </script>
+</body>
+</html>
